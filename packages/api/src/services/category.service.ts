@@ -1,6 +1,9 @@
+import type { Category } from '@prisma/client'
 import { categoryRepository as defaultCategoryRepository } from '../repositories/category.repository.js'
-import { AppError } from './AppError.js'
+import { db as defaultDb } from '../db.js'
+import { AppError } from '../utils/AppError.js'
 import type { CategoryServiceDeps } from '../container/types.js'
+import type { PrismaClient } from '@prisma/client'
 
 // ── Service instance type ─────────────────────────────────────────────────────
 
@@ -9,11 +12,12 @@ import type { CategoryServiceDeps } from '../container/types.js'
  * All methods are bound to the injected dependencies.
  */
 export interface CategoryServiceInstance {
-  listCategories(): Promise<unknown[]>
-  getCategory(id: string): Promise<unknown>
-  createCategory(data: { name: string; icon?: string; description?: string }): Promise<unknown>
-  updateCategory(id: string, data: { name?: string; icon?: string; description?: string }): Promise<unknown>
-  deleteCategory(id: string): Promise<unknown>
+  listCategories(): Promise<Category[]>
+  listCategoriesWithPagination(skip: number, take: number): Promise<[Category[], number]>
+  getCategory(id: string): Promise<Category>
+  createCategory(data: { name: string; icon?: string; description?: string }): Promise<Category>
+  updateCategory(id: string, data: { name?: string; icon?: string; description?: string }): Promise<Category>
+  deleteCategory(id: string): Promise<Category>
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -31,8 +35,8 @@ export interface CategoryServiceInstance {
  * @param deps - Injectable dependencies.
  * @returns A bound service instance.
  */
-export function createCategoryService(deps: CategoryServiceDeps): CategoryServiceInstance {
-  const { categoryRepository: repo } = deps
+export function createCategoryService(deps: CategoryServiceDeps & { db?: PrismaClient }): CategoryServiceInstance {
+  const { categoryRepository: repo, db = defaultDb } = deps
 
   return {
     /**
@@ -40,6 +44,21 @@ export function createCategoryService(deps: CategoryServiceDeps): CategoryServic
      */
     async listCategories() {
       return repo.findAll()
+    },
+
+    /**
+     * Return paginated categories with total count.
+     */
+    async listCategoriesWithPagination(skip: number, take: number) {
+      const [categories, total] = await Promise.all([
+        db.category.findMany({
+          skip,
+          take,
+          orderBy: { name: 'asc' },
+        }),
+        db.category.count(),
+      ])
+      return [categories, total]
     },
 
     /**
@@ -59,7 +78,7 @@ export function createCategoryService(deps: CategoryServiceDeps): CategoryServic
     async createCategory(data: { name: string; icon?: string; description?: string }) {
       const existing = await repo.findByName(data.name)
       if (existing) throw new AppError('Category already exists', 409)
-      return repo.create(data as any)
+      return repo.create(data)
     },
 
     /**
@@ -69,7 +88,7 @@ export function createCategoryService(deps: CategoryServiceDeps): CategoryServic
     async updateCategory(id: string, data: { name?: string; icon?: string; description?: string }) {
       const category = await repo.findById(id)
       if (!category) throw new AppError('Category not found', 404)
-      return repo.update(id, data as any)
+      return repo.update(id, data)
     },
 
     /**
@@ -101,6 +120,13 @@ const _defaultService = createCategoryService({
  */
 export async function listCategories() {
   return _defaultService.listCategories()
+}
+
+/**
+ * Return paginated categories with total count.
+ */
+export async function listCategoriesWithPagination(skip: number, take: number) {
+  return _defaultService.listCategoriesWithPagination(skip, take)
 }
 
 /**
